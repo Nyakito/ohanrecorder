@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         player = Player(lifecycleScope)
+        // Debug builds only: `--ez widget true` shows the widget as the home screen would, for screenshots.
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("widget", false)) { widgetPreview(); return }
         val act = Actions(
             record = ::record,
             pause = { RecorderService.send(this, RecorderService.PAUSE) },
@@ -47,6 +49,13 @@ class MainActivity : ComponentActivity() {
             rename = { t, name -> player.close(); Library.rename(this, t, name); reload() },
             delete = { t -> Library.delete(this, t); reload() },
             share = { t -> Library.share(this, t) },
+            meta = { t, m -> Library.setMeta(this, t, m); reload() },
+            export = { t ->
+                lifecycleScope.launch {
+                    val folder = withContext(Dispatchers.IO) { Library.export(this@MainActivity, t) }
+                    Live.note = if (folder != null) "Saved to $folder" else "Couldn't save it. Try again."
+                }
+            },
             open = { t -> val l = Library.levels(this, t); player.open(t.file, Silence.spans(l), hasLevels = l.isNotEmpty()) },
             trim = { t, from, to, replace ->
                 lifecycleScope.launch {
@@ -63,6 +72,16 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Live.saved, Live.status) { reload() }
             RecorderScreen(takes, player, act)
         }
+        opened(intent)
+    }
+
+    // The tile, the widget and the icon shortcut all land here to start recording.
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); opened(intent) }
+
+    private fun opened(i: Intent?) {
+        if (i?.action != Reach.RECORD) return
+        i.action = null // not again after turning the phone or coming back
+        if (Live.status == Status.IDLE) record()
     }
 
     private fun record() {
@@ -85,7 +104,16 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { takes = withContext(Dispatchers.IO) { Library.list(this@MainActivity) } }
     }
 
-    override fun onResume() { super.onResume(); reload() }
+    private fun widgetPreview() {
+        val d = resources.displayMetrics.density
+        val frame = android.widget.FrameLayout(this).apply { setBackgroundColor(0xFF3A3A3D.toInt()) }
+        val column = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding((16 * d).toInt(), (220 * d).toInt(), (16 * d).toInt(), 0) }
+        column.addView(Reach.build(this).apply(this, column), android.widget.LinearLayout.LayoutParams((200 * d).toInt(), (76 * d).toInt()))
+        frame.addView(column)
+        setContentView(frame)
+    }
+
+    override fun onResume() { super.onResume(); if (::player.isInitialized) reload() }
     override fun onStop() { super.onStop(); player.pause() }
     override fun onDestroy() { super.onDestroy(); player.close() }
 }

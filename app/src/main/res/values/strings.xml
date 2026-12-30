@@ -1,0 +1,5 @@
+<resources>
+    <string name="widget_description">Start a recording in one tap.</string>
+    <string name="record_short">Record</string>
+    <string name="record_long">Start recording</string>
+</resources>

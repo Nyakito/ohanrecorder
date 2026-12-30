@@ -47,6 +47,8 @@ object Live {
     /** The newest saved recording, so the list can show it. */
     var saved by mutableStateOf<File?>(null)
     var problem by mutableStateOf<String?>(null)
+    /** A short note at the top of the screen, such as where an export went. */
+    var note by mutableStateOf<String?>(null)
     /** Bookmarks in the recording under way, in ms. */
     val marks = mutableStateListOf<Long>()
     var quality by mutableStateOf(Quality.STANDARD)
@@ -108,6 +110,7 @@ class RecorderService : Service() {
         before = 0; since = SystemClock.elapsedRealtime()
         Live.elapsed = 0; Live.status = Status.RECORDING; Live.pausedForCall = false; Live.problem = null
         tick = scope.launch { loop() }
+        Reach.changed(this)
     }
 
     private suspend fun loop() {
@@ -145,6 +148,7 @@ class RecorderService : Service() {
         Live.status = Status.PAUSED
         Live.pausedForCall = forCall
         refreshNote()
+        Reach.changed(this)
     }
 
     private fun resume() {
@@ -155,6 +159,7 @@ class RecorderService : Service() {
         Live.status = Status.RECORDING
         Live.pausedForCall = false
         refreshNote()
+        Reach.changed(this)
     }
 
     /** Flags this moment; shown in the player as a place to jump to. */
@@ -189,6 +194,7 @@ class RecorderService : Service() {
         Live.pausedForCall = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+        Reach.changed(this)
     }
 
     override fun onDestroy() {

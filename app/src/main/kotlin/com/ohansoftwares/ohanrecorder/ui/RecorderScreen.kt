@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,10 @@ import com.ohansoftwares.ohanrecorder.Live
 import com.ohansoftwares.ohanrecorder.Player
 import com.ohansoftwares.ohanrecorder.Status
 import com.ohansoftwares.ohanrecorder.Take
+import com.ohansoftwares.ohanrecorder.core.Meta
+import com.ohansoftwares.ohanrecorder.core.Tags
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.ohansoftwares.ohanrecorder.core.Clock
 import com.ohansoftwares.ohanrecorder.core.Quality
 import com.ohansoftwares.ohanrecorder.core.Sizes
@@ -71,6 +76,7 @@ import java.util.Date
 class Actions(
     val record: () -> Unit, val pause: () -> Unit, val resume: () -> Unit, val stop: () -> Unit, val mark: () -> Unit,
     val rename: (Take, String) -> Unit, val delete: (Take) -> Unit, val share: (Take) -> Unit,
+    val meta: (Take, Meta) -> Unit, val export: (Take) -> Unit,
     /** Opens a recording in the player, with what's needed to skip its silences. */
     val open: (Take) -> Unit,
     val trim: (Take, Long, Long, Boolean) -> Unit,
@@ -85,17 +91,25 @@ fun RecorderScreen(takes: List<Take>, player: Player, act: Actions) {
     var deleting by remember { mutableStateOf<Take?>(null) }
     var trimming by remember { mutableStateOf<Take?>(null) }
     var setup by remember { mutableStateOf(false) }
+    var tagging by remember { mutableStateOf<Take?>(null) }
     val live = Live.status != Status.IDLE
+    // Panels show the newest copy, so a star or tag shows at once.
+    fun fresh(t: Take?) = t?.let { o -> takes.firstOrNull { it.file == o.file } ?: o }
+    LaunchedEffect(Live.note) { if (Live.note != null) { kotlinx.coroutines.delay(2200); Live.note = null } }
 
     Box(Modifier.fillMaxSize().background(Black)) {
         AnimatedContent(live, label = "mode", transitionSpec = { fadeIn() togetherWith fadeOut() }) { recording ->
             if (recording) Recording(act)
             else Library(takes, onOpen = { open = it; act.open(it); player.play() }, onRecord = act.record, onSetup = { setup = true })
         }
-        Panel(open != null && !live && trimming == null, onClose = { player.pause(); open = null }) {
-            open?.let { t ->
-                PlayerPanel(t, player, onRename = { renaming = t }, onDelete = { deleting = t }, onShare = { act.share(t) }, onTrim = { player.pause(); trimming = t })
+        Panel(open != null && !live && trimming == null && tagging == null, onClose = { player.pause(); open = null }) {
+            fresh(open)?.let { t ->
+                PlayerPanel(t, player, onRename = { renaming = t }, onDelete = { deleting = t }, onShare = { act.share(t) }, onTrim = { player.pause(); trimming = t },
+                    onStar = { act.meta(t, t.meta.copy(starred = !t.starred)) }, onTags = { tagging = t }, onExport = { act.export(t) })
             }
+        }
+        Panel(tagging != null, onClose = { tagging = null }, title = "Tags") {
+            fresh(tagging)?.let { t -> TagsPanel(t, Tags.all(takes.map { it.meta }), onClose = { tagging = null }) { act.meta(t, t.meta.copy(tags = it)) } }
         }
         Panel(trimming != null, onClose = { player.pause(); trimming = null }, title = "Trim") {
             trimming?.let { t ->
@@ -119,6 +133,55 @@ fun RecorderScreen(takes: List<Take>, player: Player, act: Actions) {
             }
         }
         Panel(setup, onClose = { setup = false }, title = "Recording") { SetupPanel(act) }
+
+        AnimatedVisibility(Live.note != null, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp), enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.clip(CircleShape).background(Raised).padding(horizontal = 18.dp, vertical = 10.dp)) { Say(Live.note ?: "", size = 14.sp, weight = 500) }
+        }
+    }
+}
+
+/** Tap a tag to take it off; type to add, with the ones you've used before a tap away. */
+@Composable
+private fun TagsPanel(t: Take, known: List<String>, onClose: () -> Unit, onChange: (List<String>) -> Unit) {
+    var typed by remember(t.file) { mutableStateOf("") }
+    fun add() { if (typed.isNotBlank()) { onChange(Tags.add(t.tags, typed)); typed = "" } }
+    Say(t.title, size = 15.sp, color = Grey, lines = 1)
+    Spacer(Modifier.height(14.dp))
+    Field(typed, { typed = it }, "Add a tag, like work or lecture", lead = Icons.TAG, onDone = ::add, autoFocus = t.tags.isEmpty())
+    if (t.tags.isNotEmpty()) {
+        Spacer(Modifier.height(14.dp))
+        Caption("On this recording", Modifier.padding(start = 6.dp, bottom = 8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            t.tags.forEach { tag ->
+                Row(Modifier.press("Remove $tag", sink = 0.94f) { onChange(Tags.remove(t.tags, tag)) }.background(White, CircleShape).padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Say(tag, size = 14.sp, weight = 500, color = Black)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.CLOSE, size = 14.dp, color = Black)
+                }
+            }
+        }
+    }
+    val others = known.filter { k -> t.tags.none { Tags.fold(it) == Tags.fold(k) } && Tags.matches(typed, k, emptyList()) }.take(12)
+    if (others.isNotEmpty()) {
+        Spacer(Modifier.height(14.dp))
+        Caption("Used before", Modifier.padding(start = 6.dp, bottom = 8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            others.forEach { tag ->
+                Box(Modifier.press("Add $tag", sink = 0.94f) { onChange(Tags.add(t.tags, tag)); typed = "" }.background(Raised, CircleShape).padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Say(tag, size = 14.sp, weight = 500)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(18.dp))
+    Pill(if (typed.isNotBlank()) "Add" else "Done", Modifier.fillMaxWidth()) { if (typed.isNotBlank()) add() else onClose() }
+}
+
+@Composable
+private fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
+    Box(Modifier.press(text, sink = 0.94f, onClick = onClick).background(if (on) White else Card, CircleShape).padding(horizontal = 16.dp, vertical = 9.dp)) {
+        Say(text, size = 14.sp, weight = 500, color = if (on) Black else Grey)
     }
 }
 
@@ -153,9 +216,30 @@ private fun Library(takes: List<Take>, onOpen: (Take) -> Unit, onRecord: () -> U
                 RoundButton(Icons.SETTINGS, "Recording settings", size = 44.dp, onClick = onSetup)
             }
             Live.problem?.let { Say(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Red, size = 14.sp) }
+            var query by rememberSaveable { mutableStateOf("") }
+            var only by rememberSaveable { mutableStateOf<String?>(null) } // null: all; STAR: starred; else a tag
+            val tags = remember(takes) { Tags.all(takes.map { it.meta }) }
+            if (only != null && only != STAR && tags.none { Tags.fold(it) == Tags.fold(only!!) }) only = null
+            if (only == STAR && takes.none { it.starred }) only = null
+            val shown = remember(takes, query, only) {
+                takes.filter { t ->
+                    (only == null || (only == STAR && t.starred) || (only != STAR && t.tags.any { Tags.fold(it) == Tags.fold(only!!) })) &&
+                        Tags.matches(query, t.title, t.tags, when_.format(Date(t.at)))
+                }
+            }
+            if (takes.size >= 3) Field(query, { query = it }, "Search names, tags and dates", Modifier.padding(horizontal = 16.dp), lead = Icons.SEARCH)
+            if (tags.isNotEmpty() || takes.any { it.starred }) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+                    item { Chip("All", only == null) { only = null } }
+                    if (takes.any { it.starred }) item { Chip("Starred", only == STAR) { only = if (only == STAR) null else STAR } }
+                    items(tags) { tag -> Chip(tag, only == tag) { only = if (only == tag) null else tag } }
+                }
+            }
+            if (takes.size >= 3 || tags.isNotEmpty()) Spacer(Modifier.height(12.dp))
             if (takes.isEmpty()) Empty("SILENCE", "Tap the red dot to make your first recording.", Modifier.padding(top = 80.dp))
+            else if (shown.isEmpty()) Empty("NO MATCH", if (query.isNotBlank()) "Nothing matches “${query.trim()}”." else "Nothing here.", Modifier.padding(top = 60.dp))
             else LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 160.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(takes, key = { it.file.path }) { t -> TakeRow(t) { onOpen(t) } }
+                items(shown, key = { it.file.path }) { t -> TakeRow(t) { onOpen(t) } }
             }
         }
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Black).navigationBarsPadding().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
@@ -163,6 +247,8 @@ private fun Library(takes: List<Take>, onOpen: (Take) -> Unit, onRecord: () -> U
         }
     }
 }
+
+private const val STAR = "\u0000star"
 
 private val when_ = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
 
@@ -177,9 +263,13 @@ private fun about(t: Take) = buildList {
 private fun TakeRow(t: Take, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().card(22.dp).press(t.title, sink = 0.98f, onClick = onClick).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Say(t.title, size = 16.sp, weight = 500, lines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (t.starred) { Icon(Icons.STAR, size = 15.dp, color = White); Spacer(Modifier.width(6.dp)) }
+                Say(t.title, Modifier.weight(1f, fill = false), size = 16.sp, weight = 500, lines = 1)
+            }
             Spacer(Modifier.height(2.dp))
             Say(about(t), size = 13.sp, color = Grey, lines = 1)
+            if (t.tags.isNotEmpty()) Say(t.tags.joinToString("  ") { "#$it" }, size = 13.sp, color = Faint, lines = 1)
             Spacer(Modifier.height(10.dp))
             Bars(Wave.fit(t.wave, 44).let { w -> val top = w.maxOrNull() ?: 0f; if (top > 0.05f) w.map { it / top } else w }, Modifier.fillMaxWidth().height(30.dp), lit = Grey, rowsPerHeight = 10f)
         }
@@ -307,9 +397,17 @@ private fun Labelled(icon: String, text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PlayerPanel(t: Take, player: Player, onRename: () -> Unit, onDelete: () -> Unit, onShare: () -> Unit, onTrim: () -> Unit) {
-    Say(t.title, size = 22.sp, weight = 500, lines = 2)
-    Say(about(t), size = 13.sp, color = Grey)
+private fun PlayerPanel(t: Take, player: Player, onRename: () -> Unit, onDelete: () -> Unit, onShare: () -> Unit, onTrim: () -> Unit,
+    onStar: () -> Unit, onTags: () -> Unit, onExport: () -> Unit) {
+    Row(verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f)) {
+            Say(t.title, size = 22.sp, weight = 500, lines = 2)
+            Say(about(t), size = 13.sp, color = Grey)
+            if (t.tags.isNotEmpty()) Say(t.tags.joinToString("  ") { "#$it" }, size = 13.sp, color = Faint, lines = 1)
+        }
+        Spacer(Modifier.width(12.dp))
+        RoundButton(Icons.STAR, if (t.starred) "Unstar" else "Star", size = 44.dp, on = t.starred, onClick = onStar)
+    }
     Spacer(Modifier.height(20.dp))
     val len = player.length.coerceAtLeast(1)
     var width by remember { mutableStateOf(1f) }
@@ -365,8 +463,10 @@ private fun PlayerPanel(t: Take, player: Player, onRename: () -> Unit, onDelete:
     Spacer(Modifier.height(22.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         Labelled(Icons.SCISSORS, "Trim", onTrim)
+        Labelled(Icons.TAG, "Tags", onTags)
         Labelled(Icons.EDIT, "Rename", onRename)
         Labelled(Icons.SHARE, "Share", onShare)
+        Labelled(Icons.DOWNLOAD, "Save", onExport)
         Labelled(Icons.TRASH, "Delete", onDelete)
     }
 }

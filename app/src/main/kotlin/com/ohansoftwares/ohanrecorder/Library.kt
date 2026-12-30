@@ -11,6 +11,7 @@ import android.os.Environment
 import androidx.core.content.FileProvider
 import com.ohansoftwares.ohanrecorder.core.Levels
 import com.ohansoftwares.ohanrecorder.core.Marks
+import com.ohansoftwares.ohanrecorder.core.Meta
 import com.ohansoftwares.ohanrecorder.core.Names
 import com.ohansoftwares.ohanrecorder.core.Quality
 import com.ohansoftwares.ohanrecorder.core.Wav
@@ -21,7 +22,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** One saved recording. */
-data class Take(val file: File, val title: String, val length: Long, val bytes: Long, val at: Long, val wave: List<Float>, val marks: List<Long> = emptyList()) {
+data class Take(val file: File, val title: String, val length: Long, val bytes: Long, val at: Long, val wave: List<Float>, val marks: List<Long> = emptyList(), val meta: Meta = Meta()) {
+    val starred get() = meta.starred
+    val tags get() = meta.tags
     val lossless get() = file.extension == "wav"
 }
 
@@ -45,7 +48,9 @@ object Library {
     /** Loudness every 100 ms, for skipping silence and trimming. */
     fun levelsFile(c: Context, f: File) = File(waves(c), f.name + ".levels")
     fun marksFile(c: Context, f: File) = File(waves(c), f.name + ".marks")
-    private fun sidecars(c: Context, f: File) = listOf(waveFile(c, f), levelsFile(c, f), marksFile(c, f))
+    /** The star and tags. */
+    fun metaFile(c: Context, f: File) = File(waves(c), f.name + ".meta")
+    private fun sidecars(c: Context, f: File) = listOf(waveFile(c, f), levelsFile(c, f), marksFile(c, f), metaFile(c, f))
     fun levels(c: Context, t: Take): List<Float> = runCatching { Wave.decode(levelsFile(c, t.file).readBytes()) }.getOrDefault(emptyList())
 
     fun names(c: Context): Set<String> = files(c).map { it.nameWithoutExtension }.toSet()
@@ -63,8 +68,36 @@ object Library {
         val len = lengths.getOrPut(key) { duration(f) }
         val wave = runCatching { Wave.decode(waveFile(c, f).readBytes()) }.getOrDefault(emptyList())
         val marks = runCatching { Marks.decode(marksFile(c, f).takeIf { it.exists() }?.readText()) }.getOrDefault(emptyList())
-        Take(f, f.nameWithoutExtension, len, f.length(), f.lastModified(), wave, marks)
+        val meta = runCatching { Meta.decode(metaFile(c, f).takeIf { it.exists() }?.readText()) }.getOrDefault(Meta())
+        Take(f, f.nameWithoutExtension, len, f.length(), f.lastModified(), wave, marks, meta)
     }
+
+    fun setMeta(c: Context, t: Take, m: Meta) {
+        val f = metaFile(c, t.file)
+        if (m.empty) f.delete() else f.writeText(m.encode())
+    }
+
+    /**
+     * Copies a recording into the phone's shared Recordings folder (Music before Android 12),
+     * where music players and file apps find it. Returns the folder, or null if it failed.
+     */
+    fun export(c: Context, t: Take): String? = runCatching {
+        val folder = (if (android.os.Build.VERSION.SDK_INT >= 31) Environment.DIRECTORY_RECORDINGS else Environment.DIRECTORY_MUSIC) + "/OhanRecorder"
+        val cr = c.contentResolver
+        val v = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Audio.Media.DISPLAY_NAME, t.file.name)
+            put(android.provider.MediaStore.Audio.Media.MIME_TYPE, if (t.lossless) "audio/wav" else "audio/mp4")
+            put(android.provider.MediaStore.Audio.Media.RELATIVE_PATH, folder)
+            put(android.provider.MediaStore.Audio.Media.TITLE, t.title)
+            put(android.provider.MediaStore.Audio.Media.IS_PENDING, 1)
+        }
+        val uri = cr.insert(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, v)!!
+        try {
+            cr.openOutputStream(uri, "w")!!.use { out -> t.file.inputStream().use { it.copyTo(out) } }
+            cr.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) { cr.delete(uri, null, null); throw e }
+        folder
+    }.onFailure { android.util.Log.w("OhanRecorder", "export failed", it) }.getOrNull()
 
     private fun duration(f: File): Long = runCatching {
         MediaMetadataRetriever().use { it.setDataSource(f.path); it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L }

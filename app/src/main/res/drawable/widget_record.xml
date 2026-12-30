@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The record button: a white ring around a red dot. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="56dp" android:height="56dp" android:viewportWidth="56" android:viewportHeight="56">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.5" android:pathData="M28,3.25a24.75,24.75 0,1 1,0 49.5a24.75,24.75 0,1 1,0 -49.5z" />
+    <path android:fillColor="#FFD71921" android:pathData="M28,10a18,18 0,1 1,0 36a18,18 0,1 1,0 -36z" />
+</vector>
