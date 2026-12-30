@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import com.ohansoftwares.ohanrecorder.core.Silence
 import com.ohansoftwares.ohanrecorder.ui.Actions
 import com.ohansoftwares.ohanrecorder.ui.RecorderScreen
 import kotlinx.coroutines.Dispatchers
@@ -42,9 +43,20 @@ class MainActivity : ComponentActivity() {
             pause = { RecorderService.send(this, RecorderService.PAUSE) },
             resume = { RecorderService.send(this, RecorderService.RESUME) },
             stop = { RecorderService.send(this, RecorderService.STOP) },
+            mark = { RecorderService.send(this, RecorderService.MARK) },
             rename = { t, name -> player.close(); Library.rename(this, t, name); reload() },
             delete = { t -> Library.delete(this, t); reload() },
             share = { t -> Library.share(this, t) },
+            open = { t -> val l = Library.levels(this, t); player.open(t.file, Silence.spans(l), hasLevels = l.isNotEmpty()) },
+            trim = { t, from, to, replace ->
+                lifecycleScope.launch {
+                    val done = withContext(Dispatchers.IO) { Library.trim(this@MainActivity, t, from, to, replace) }
+                    if (done == null) Live.problem = "Couldn't trim that recording." else Live.problem = null
+                    reload()
+                }
+            },
+            quality = { Setup.quality(this) }, setQuality = { Setup.setQuality(this, it) },
+            clean = { Setup.clean(this) }, setClean = { Setup.setClean(this, it) },
         )
         setContent {
             // A recording just saved: show it in the list.

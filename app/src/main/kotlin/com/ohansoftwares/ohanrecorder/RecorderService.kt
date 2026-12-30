@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
-import android.media.MediaRecorder
 import android.os.IBinder
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
@@ -20,7 +19,10 @@ import androidx.compose.runtime.setValue
 import com.ohansoftwares.ohanrecorder.core.Calls
 import com.ohansoftwares.ohanrecorder.core.Clock
 import com.ohansoftwares.ohanrecorder.core.Level
+import com.ohansoftwares.ohanrecorder.core.Levels
+import com.ohansoftwares.ohanrecorder.core.Marks
 import com.ohansoftwares.ohanrecorder.core.Names
+import com.ohansoftwares.ohanrecorder.core.Quality
 import com.ohansoftwares.ohanrecorder.core.Wave
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,18 +47,23 @@ object Live {
     /** The newest saved recording, so the list can show it. */
     var saved by mutableStateOf<File?>(null)
     var problem by mutableStateOf<String?>(null)
+    /** Bookmarks in the recording under way, in ms. */
+    val marks = mutableStateListOf<Long>()
+    var quality by mutableStateOf(Quality.STANDARD)
     const val RECENT = 96
 }
 
 /**
  * Records in a foreground service, so it keeps going with the screen off or the app
- * closed. AAC in an .m4a file, mono, 48 kHz, 128 kbit/s: clear voice at about 1 MB a minute.
+ * closed, in the quality chosen in settings (AAC in .m4a, or lossless WAV).
  */
 class RecorderService : Service() {
-    private var recorder: MediaRecorder? = null
+    private var recorder: Engine? = null
     private var pending: File? = null
     private var name: String = ""
+    private var ext: String = "m4a"
     private val levels = ArrayList<Float>()
+    private val fine = ArrayList<Float>() // every 100 ms, for skipping silence and trimming
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var tick: Job? = null
     private var since = 0L // elapsedRealtime when the current run started
@@ -69,6 +76,7 @@ class RecorderService : Service() {
             START -> start()
             PAUSE -> pause(forCall = false)
             RESUME -> resume()
+            MARK -> mark()
             STOP -> stop()
         }
         return START_NOT_STICKY
@@ -77,29 +85,26 @@ class RecorderService : Service() {
     private fun start() {
         if (recorder != null) return
         val dir = Library.dir(this)
+        val q = Setup.quality(this)
         name = Names.fresh(LocalDateTime.now(), Library.names(this))
-        val f = File(dir, ".$name.m4a.part")
+        ext = q.ext
+        val f = File(dir, ".$name.$ext.part")
         pending = f
+        Live.quality = q
+        Live.marks.clear()
         startForeground(ID, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        val r = MediaRecorder(this)
+        val r = Engine.of(this, q, Setup.clean(this), f)
         try {
-            r.setAudioSource(MediaRecorder.AudioSource.MIC)
-            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setAudioSamplingRate(48_000)
-            r.setAudioEncodingBitRate(128_000)
-            r.setAudioChannels(1)
-            r.setOutputFile(f)
-            r.prepare()
             r.start()
         } catch (e: Exception) {
-            r.release()
+            f.delete()
             Live.problem = "The microphone is busy. Close other apps using it and try again."
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
         recorder = r
-        levels.clear(); Live.recent.clear()
+        levels.clear(); fine.clear(); Live.recent.clear()
         before = 0; since = SystemClock.elapsedRealtime()
         Live.elapsed = 0; Live.status = Status.RECORDING; Live.pausedForCall = false; Live.problem = null
         tick = scope.launch { loop() }
@@ -117,11 +122,12 @@ class RecorderService : Service() {
             else if (!busy && Live.status == Status.PAUSED && Live.pausedForCall) resume()
 
             if (Live.status == Status.RECORDING) {
-                val l = Level.of(runCatching { r.maxAmplitude }.getOrDefault(0))
+                val l = Level.of(r.peak())
                 levels += l
                 Live.recent += l
                 if (Live.recent.size > Live.RECENT) Live.recent.removeRange(0, Live.recent.size - Live.RECENT)
                 Live.elapsed = before + SystemClock.elapsedRealtime() - since
+                Levels.add(fine, Live.elapsed, l)
             }
             // The notification shows whole seconds: update it once a second, or when the state changes.
             val shown = Live.status to Live.pausedForCall
@@ -133,7 +139,7 @@ class RecorderService : Service() {
     private fun pause(forCall: Boolean) {
         val r = recorder ?: return
         if (Live.status != Status.RECORDING) return
-        runCatching { r.pause() }
+        r.pause()
         before += SystemClock.elapsedRealtime() - since
         Live.elapsed = before
         Live.status = Status.PAUSED
@@ -144,10 +150,19 @@ class RecorderService : Service() {
     private fun resume() {
         val r = recorder ?: return
         if (Live.status != Status.PAUSED) return
-        runCatching { r.resume() }
+        r.resume()
         since = SystemClock.elapsedRealtime()
         Live.status = Status.RECORDING
         Live.pausedForCall = false
+        refreshNote()
+    }
+
+    /** Flags this moment; shown in the player as a place to jump to. */
+    private fun mark() {
+        if (recorder == null) return
+        val at = Live.elapsed
+        if (Live.marks.lastOrNull()?.let { at - it < 1000 } == true) return // a double tap is one mark
+        Live.marks += at
         refreshNote()
     }
 
@@ -156,20 +171,19 @@ class RecorderService : Service() {
         val r = recorder
         recorder = null
         val f = pending
-        var ok = false
-        if (r != null) {
-            ok = runCatching { r.stop(); true }.getOrDefault(false) // fails if nothing was recorded
-            r.release()
-        }
+        val ok = r?.stop() ?: false
         if (f != null) {
             if (ok) {
-                val done = File(f.parentFile, "$name.m4a")
+                val done = File(f.parentFile, "$name.$ext")
                 if (f.renameTo(done)) {
                     runCatching { Library.waveFile(this, done).writeBytes(Wave.encode(Wave.fit(levels, 400))) }
+                    runCatching { Library.levelsFile(this, done).writeBytes(Wave.encode(fine)) }
+                    if (Live.marks.isNotEmpty()) runCatching { Library.marksFile(this, done).writeText(Marks.encode(Live.marks.toList())) }
                     Live.saved = done
                 }
             } else f.delete()
         }
+        Live.marks.clear()
         Live.status = Status.IDLE
         Live.elapsed = 0
         Live.pausedForCall = false
@@ -204,7 +218,7 @@ class RecorderService : Service() {
         val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.note_icon)
             .setContentTitle(if (recording) "Recording" else if (Live.pausedForCall) "Paused for a call" else "Paused")
-            .setContentText(Clock.text(Live.elapsed))
+            .setContentText(Clock.text(Live.elapsed) + (if (Live.marks.isEmpty()) "" else " · ${Live.marks.size} bookmark${if (Live.marks.size == 1) "" else "s"}"))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -214,12 +228,13 @@ class RecorderService : Service() {
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         if (recording) b.addAction(Notification.Action.Builder(null, "Pause", action(PAUSE, 1)).build())
         else b.addAction(Notification.Action.Builder(null, "Resume", action(RESUME, 2)).build())
+        b.addAction(Notification.Action.Builder(null, "Bookmark", action(MARK, 4)).build())
         b.addAction(Notification.Action.Builder(null, "Stop and save", action(STOP, 3)).build())
         return b.build()
     }
 
     companion object {
-        const val START = "start"; const val PAUSE = "pause"; const val RESUME = "resume"; const val STOP = "stop"
+        const val START = "start"; const val PAUSE = "pause"; const val RESUME = "resume"; const val STOP = "stop"; const val MARK = "mark"
         private const val CHANNEL = "recording.v2"
         private const val ID = 7
 

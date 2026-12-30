@@ -11,6 +11,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.ohansoftwares.ohanrecorder.core.Silence
+import com.ohansoftwares.ohanrecorder.core.Speeds
 import java.io.File
 
 /** Plays one recording at a time, with its position as state for the screen. */
@@ -26,8 +28,24 @@ class Player(private val scope: CoroutineScope) {
         private set
     var length by mutableLongStateOf(0L)
         private set
+    /** 0.5× to 2×; kept for the next recording too. */
+    var speed by mutableStateOf(1f)
+        private set
+    var skipSilence by mutableStateOf(false)
+        private set
+    /** Quiet stretches in the open recording; empty when it has no fine levels. */
+    private var silent: List<LongRange> = emptyList()
+    val canSkip get() = silent.isNotEmpty()
+    /** Whether the open recording has the loudness needed to look for silences at all. */
+    var measured by mutableStateOf(false)
+        private set
+    /** When set, playback stops here (for hearing a trim before saving it). */
+    private var until: Long? = null
 
-    fun open(f: File) {
+    fun open(f: File, quiet: List<LongRange> = emptyList(), hasLevels: Boolean = false) {
+        silent = quiet
+        measured = hasLevels
+        if (quiet.isEmpty()) skipSilence = false
         if (file == f) return
         close()
         val m = MediaPlayer()
@@ -48,13 +66,22 @@ class Player(private val scope: CoroutineScope) {
     fun play() {
         val m = mp ?: return
         if (position >= length - 50) m.seekTo(0)
-        m.start()
+        // Setting the speed also starts playback, so it's set here rather than when chosen.
+        runCatching { m.playbackParams = m.playbackParams.setSpeed(speed) }.onFailure { m.start() }
+        if (!m.isPlaying) m.start()
         playing = true
         ticker?.cancel()
-        ticker = scope.launch { while (isActive && playing) { position = m.currentPosition.toLong(); delay(50) } }
+        ticker = scope.launch {
+            while (isActive && playing) {
+                position = m.currentPosition.toLong()
+                if (skipSilence) Silence.skip(position, silent)?.let { to -> m.seekTo(to, MediaPlayer.SEEK_CLOSEST); position = to }
+                until?.let { u -> if (position >= u) { until = null; pause() } }
+                delay(50)
+            }
+        }
     }
 
-    fun pause() {
+    private fun pauseOnly() {
         mp?.pause()
         playing = false
         ticker?.cancel()
@@ -69,6 +96,22 @@ class Player(private val scope: CoroutineScope) {
     }
 
     fun skip(by: Long) = seek(position + by)
+
+    fun nextSpeed() {
+        speed = Speeds.next(speed)
+        val m = mp ?: return
+        if (playing) runCatching { m.playbackParams = m.playbackParams.setSpeed(speed) }
+    }
+
+    fun toggleSkip() { skipSilence = !skipSilence }
+
+    /** Plays [from]..[to] once. */
+    fun playRange(from: Long, to: Long) { seek(from); until = to; play() }
+
+    fun pause() {
+        until = null
+        pauseOnly()
+    }
 
     fun close() {
         ticker?.cancel()

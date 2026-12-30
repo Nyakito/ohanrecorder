@@ -1,20 +1,27 @@
 # OhanRecorder
 
-**Press the red dot and talk.** A sound recorder with a live dot-matrix waveform that keeps recording with the screen off, and a clean list to play, rename and share what you've recorded. No internet.
+**Press the red dot and talk.** A sound recorder with a live dot-matrix waveform that keeps recording with the screen off. Pick voice, standard, high or lossless WAV, clean up background noise, bookmark moments as they happen, then play back at any speed, skip the silences and trim the ends. No internet.
 
 <p align="center">
   <img src="docs/screenshots/library.png" width="30%" alt="Your recordings, each with its waveform" />
-  <img src="docs/screenshots/recording.png" width="30%" alt="Recording: live timer and waveform" />
-  <img src="docs/screenshots/player.png" width="30%" alt="The player" />
+  <img src="docs/screenshots/recording.png" width="30%" alt="Recording: live timer, waveform and a bookmark" />
+  <img src="docs/screenshots/player.png" width="30%" alt="The player, with bookmarks, speed and skip silence" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/trim.png" width="30%" alt="Trimming the start and end" />
+  <img src="docs/screenshots/quality.png" width="30%" alt="Quality and voice clean-up" />
 </p>
 
-**Status: Phase 1 is out.** [Download the latest release](https://github.com/Nyakito/ohanrecorder/releases/latest).
+**Status: Phase 2 is out.** [Download the latest release](https://github.com/Nyakito/ohanrecorder/releases/latest).
 
 ## How to use it
 
-- **Tap the red dot** to record. The pause button stops for a while; the square saves.
+- **Tap the red dot** to record. The pause button stops for a while; the square saves; the **flag** bookmarks the moment (the notification has a Bookmark button too).
+- **The slider button** picks the quality and turns on **Clean up voice**, which uses the phone's own voice processing to cut background noise and even out loudness. It's best for talks, not music.
 - **Turn the screen off** or leave the app: recording goes on. The notification, also on the lock screen, can pause or save it.
-- **Tap a recording** to play it. Tap or drag along the waveform to jump; « and » skip 10 seconds.
+- **Tap a recording** to play it. Tap or drag along the waveform to jump; « and » skip 10 seconds; tap a bookmark to jump to it.
+- **1×** steps through 1.25×, 1.5×, 2×, 0.5× and 0.75×. **Skip** jumps over silences. It measures each recording's own background hum, so it works in a noisy room too. It needs recordings made with 0.2 or newer.
+- **Trim**: drag the two handles, **Hear it**, then save it as a new recording or replace the original. Nothing is re-encoded, so the sound is untouched.
 - Recordings are saved as `Recording 2026-12-30 11.34.m4a`; Rename gives them a name of your own.
 
 ## Roadmap
@@ -34,12 +41,12 @@ Each phase ships as its own release, and each item is ticked off as it lands.
 
 ### Phase 2: better sound, better playback
 
-- [ ] Quality choice: voice, standard or hi-fi (including lossless WAV).
-- [ ] Noise reduction and level control for voice.
-- [ ] Bookmarks: tap while recording to flag a moment, then jump to it.
+- [x] Quality choice: voice, standard or hi-fi (including lossless WAV).
+- [x] Noise reduction and level control for voice.
+- [x] Bookmarks: tap while recording to flag a moment, then jump to it.
 - [x] Waveform you can scrub through (it came early, in Phase 1).
-- [ ] Playback speed from 0.5× to 2×, and skip silence.
-- [ ] Trim the start and end.
+- [x] Playback speed from 0.5× to 2×, and skip silence.
+- [x] Trim the start and end.
 
 ### Phase 3: organise and reach
 
@@ -65,12 +72,12 @@ You need an Android phone running **Android 10 or newer**.
 You need JDK 17 or newer and the Android SDK with platform 37.1.
 
 ```bash
-./gradlew :core:test            # timing, waveform and file-name tests
+./gradlew :core:test            # timing, waveform, WAV, bookmark, silence, trim and file-name tests
 ./gradlew :app:installDebug     # to a phone connected by USB
 ./gradlew :app:assembleRelease  # app/build/outputs/apk/release/app-release.apk
 ```
 
-Recording runs in a foreground service (`RecorderService.kt`), writing AAC at 48 kHz and 128 kbps to a hidden `.part` file that becomes the `.m4a` when you save, so a half-written file never shows in the list. Each recording's waveform is kept beside it, so the list draws instantly. Timing, levels, waveforms and file names live in `core/` as plain Kotlin with tests.
+Recording runs in a foreground service (`RecorderService.kt`), writing to a hidden `.part` file that becomes the `.m4a` or `.wav` when you save, so a half-written file never shows in the list. `Engine.kt` has two ways of recording: MediaRecorder for AAC, and AudioRecord writing 16-bit PCM straight into a WAV file for lossless. Each recording keeps a few small files beside it: its waveform (so the list draws instantly), its loudness every 100 ms (for skipping silence and trimming) and its bookmarks. Trimming copies AAC frames with MediaExtractor and MediaMuxer, or WAV samples byte for byte. Timing, levels, waveforms, WAV headers, bookmarks, silence finding, trimming and file names live in `core/` as plain Kotlin with tests.
 
 ## License
 
