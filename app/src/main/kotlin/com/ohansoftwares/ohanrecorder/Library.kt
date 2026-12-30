@@ -41,6 +41,9 @@ object Setup {
 /** The recordings folder: listing, renaming, deleting and sharing. */
 object Library {
     private val lengths = HashMap<String, Long>() // path + modified → duration, so the list is fast
+    private var lengthsRead = false
+    /** Lengths kept between visits too: reading each file's length on every open is slow. */
+    private fun lengthsFile(c: Context) = File(c.filesDir, "lengths.tsv")
 
     fun dir(c: Context): File = File(c.getExternalFilesDir(Environment.DIRECTORY_RECORDINGS) ?: c.filesDir, "").also { it.mkdirs() }
     private fun waves(c: Context) = File(c.filesDir, "waves").also { it.mkdirs() }
@@ -57,19 +60,34 @@ object Library {
 
     private fun files(c: Context) = dir(c).listFiles { f -> f.isFile && (f.name.endsWith(".m4a") || f.name.endsWith(".wav")) && !f.name.startsWith(".") }.orEmpty().toList()
 
-    fun list(c: Context): List<Take> {
+    @Synchronized fun list(c: Context): List<Take> {
         // A half-written file left by a recording the system killed can't be played; clear it once nothing is recording.
         if (Live.status == Status.IDLE) dir(c).listFiles { f -> f.name.endsWith(".part") && System.currentTimeMillis() - f.lastModified() > 60_000 }?.forEach { it.delete() }
         return takes(c)
     }
 
-    private fun takes(c: Context): List<Take> = files(c).sortedByDescending { it.lastModified() }.map { f ->
-        val key = f.path + f.lastModified() + ":" + f.length() // a trim that replaces keeps the time but not the size
-        val len = lengths.getOrPut(key) { duration(f) }
-        val wave = runCatching { Wave.decode(waveFile(c, f).readBytes()) }.getOrDefault(emptyList())
-        val marks = runCatching { Marks.decode(marksFile(c, f).takeIf { it.exists() }?.readText()) }.getOrDefault(emptyList())
-        val meta = runCatching { Meta.decode(metaFile(c, f).takeIf { it.exists() }?.readText()) }.getOrDefault(Meta())
-        Take(f, f.nameWithoutExtension, len, f.length(), f.lastModified(), wave, marks, meta)
+    private fun takes(c: Context): List<Take> {
+        if (!lengthsRead) {
+            lengthsRead = true
+            runCatching { lengthsFile(c).readLines().forEach { l -> val i = l.lastIndexOf('\t'); if (i > 0) l.substring(i + 1).toLongOrNull()?.let { lengths[l.substring(0, i)] = it } } }
+        }
+        val keys = ArrayList<String>()
+        var learnt = false
+        val out = files(c).sortedByDescending { it.lastModified() }.map { f ->
+            val key = f.path + f.lastModified() + ":" + f.length() // a trim that replaces keeps the time but not the size
+            keys += key
+            val len = lengths.getOrPut(key) { learnt = true; duration(f) }
+            val wave = runCatching { Wave.decode(waveFile(c, f).readBytes()) }.getOrDefault(emptyList())
+            val marks = runCatching { Marks.decode(marksFile(c, f).takeIf { it.exists() }?.readText()) }.getOrDefault(emptyList())
+            val meta = runCatching { Meta.decode(metaFile(c, f).takeIf { it.exists() }?.readText()) }.getOrDefault(Meta())
+            Take(f, f.nameWithoutExtension, len, f.length(), f.lastModified(), wave, marks, meta)
+        }
+        // Only the recordings still here are kept, so the file never grows past the list.
+        if (learnt || lengths.size != keys.size) {
+            lengths.keys.retainAll(keys.toSet())
+            runCatching { lengthsFile(c).writeText(keys.joinToString("") { "$it\t${lengths[it]}\n" }) }
+        }
+        return out
     }
 
     fun setMeta(c: Context, t: Take, m: Meta) {
