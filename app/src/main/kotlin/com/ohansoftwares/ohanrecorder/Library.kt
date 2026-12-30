@@ -59,7 +59,7 @@ object Library {
     }
 
     private fun takes(c: Context): List<Take> = files(c).sortedByDescending { it.lastModified() }.map { f ->
-        val key = f.path + f.lastModified()
+        val key = f.path + f.lastModified() + ":" + f.length() // a trim that replaces keeps the time but not the size
         val len = lengths.getOrPut(key) { duration(f) }
         val wave = runCatching { Wave.decode(waveFile(c, f).readBytes()) }.getOrDefault(emptyList())
         val marks = runCatching { Marks.decode(marksFile(c, f).takeIf { it.exists() }?.readText()) }.getOrDefault(emptyList())
@@ -106,7 +106,7 @@ object Library {
         val cutMarks = Marks.trim(t.marks, from, to)
         val dest = if (replace) t.file else File(t.file.parentFile, Names.unique("${t.title} (trimmed)", names(c)) + "." + t.file.extension)
         val modified = t.file.lastModified()
-        if (replace) t.file.delete()
+        // A rename over the original swaps it in one step, so a failure leaves the original as it was.
         if (!tmp.renameTo(dest)) { tmp.delete(); return null }
         if (replace) dest.setLastModified(modified) // the same recording, so it keeps its place
         sidecars(c, dest).forEach { it.delete() }

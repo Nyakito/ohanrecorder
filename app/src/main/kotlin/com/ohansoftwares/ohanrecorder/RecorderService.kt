@@ -98,7 +98,7 @@ class RecorderService : Service() {
             r.start()
         } catch (e: Exception) {
             f.delete()
-            Live.problem = "The microphone is busy. Close other apps using it and try again."
+            Live.problem = "Couldn't start recording. Another app may be using the microphone; if not, try another quality."
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
