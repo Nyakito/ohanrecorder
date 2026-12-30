@@ -3,6 +3,10 @@
 **Press the red dot and talk.** A sound recorder with a live dot-matrix waveform that keeps recording with the screen off. Pick voice, standard, high or lossless WAV, clean up background noise, bookmark moments as they happen, then play back at any speed, skip the silences and trim the ends. No internet.
 
 <p align="center">
+  <a href="https://github.com/Nyakito/ohanrecorder/releases/latest/download/OhanRecorder.apk"><b>Download OhanRecorder (APK)</b></a> · <a href="https://github.com/Nyakito/ohanrecorder/releases/latest">What's new</a>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/library.png" width="30%" alt="Your recordings, each with its waveform" />
   <img src="docs/screenshots/recording.png" width="30%" alt="Recording: live timer, waveform and a bookmark" />
   <img src="docs/screenshots/player.png" width="30%" alt="The player, with bookmarks, speed and skip silence" />
@@ -75,7 +79,7 @@ OhanRecorder has no internet permission. The microphone is used only while you a
 
 You need an Android phone running **Android 10 or newer**.
 
-1. Download `OhanRecorder-<version>.apk` from the [latest release](https://github.com/Nyakito/ohanrecorder/releases/latest) on your phone.
+1. On your phone, tap **[Download OhanRecorder.apk](https://github.com/Nyakito/ohanrecorder/releases/latest/download/OhanRecorder.apk)**. It's always the newest version.
 2. Open it, allow installs from your browser or file manager when Android asks, and tap **Install**.
 3. Open OhanRecorder and allow the microphone and notifications.
 
