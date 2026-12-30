@@ -34,6 +34,7 @@
 - **Search** finds words in names, tags and dates ("lecture", "december").
 - **Save** copies a recording into the phone's `Recordings/OhanRecorder` folder (`Music/OhanRecorder` on Android 10 and 11), where music players and file apps can see it. The original stays in the app.
 - **Start recording without opening the app**: hold the app icon and tap **Record**, add the **Record** tile to Quick Settings, or put the Record widget on your home screen. While recording, the tile and the widget stop and save. Android needs the app's screen to start the microphone, so it opens for a moment.
+- The sliders button opens **Settings**: pick the app's name (OhanRecorder, Recorder, Voice memos or Dictaphone), the recording quality and voice clean-up.
 
 ## Roadmap
 

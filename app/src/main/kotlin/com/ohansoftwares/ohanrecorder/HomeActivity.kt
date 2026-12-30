@@ -24,7 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : ComponentActivity() {
+class HomeActivity : ComponentActivity() {
     private var takes by mutableStateOf<List<Take>>(emptyList())
     private lateinit var player: Player
     private var askedOnce = false
@@ -52,14 +52,14 @@ class MainActivity : ComponentActivity() {
             meta = { t, m -> Library.setMeta(this, t, m); reload() },
             export = { t ->
                 lifecycleScope.launch {
-                    val folder = withContext(Dispatchers.IO) { Library.export(this@MainActivity, t) }
+                    val folder = withContext(Dispatchers.IO) { Library.export(this@HomeActivity, t) }
                     Live.note = if (folder != null) "Saved to $folder" else "Couldn't save it. Try again."
                 }
             },
             open = { t -> val l = Library.levels(this, t); player.open(t.file, Silence.spans(l), hasLevels = l.isNotEmpty()) },
             trim = { t, from, to, replace ->
                 lifecycleScope.launch {
-                    val done = withContext(Dispatchers.IO) { Library.trim(this@MainActivity, t, from, to, replace) }
+                    val done = withContext(Dispatchers.IO) { Library.trim(this@HomeActivity, t, from, to, replace) }
                     if (done == null) Live.problem = "Couldn't trim that recording." else Live.problem = null
                     reload()
                 }
@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun reload() {
-        lifecycleScope.launch { takes = withContext(Dispatchers.IO) { Library.list(this@MainActivity) } }
+        lifecycleScope.launch { takes = withContext(Dispatchers.IO) { Library.list(this@HomeActivity) } }
     }
 
     private fun widgetPreview() {
@@ -114,6 +114,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onResume() { super.onResume(); if (::player.isInitialized) reload() }
-    override fun onStop() { super.onStop(); player.pause() }
+    override fun onStop() {
+        super.onStop()
+        player.pause()
+        if (!isChangingConfigurations) AppName.apply(this)
+    }
     override fun onDestroy() { super.onDestroy(); player.close() }
 }

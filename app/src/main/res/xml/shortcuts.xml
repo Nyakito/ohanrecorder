@@ -3,6 +3,6 @@
     <shortcut android:shortcutId="record" android:enabled="true" android:icon="@drawable/widget_record"
         android:shortcutShortLabel="@string/record_short" android:shortcutLongLabel="@string/record_long">
         <intent android:action="com.ohansoftwares.ohanrecorder.RECORD"
-            android:targetPackage="com.ohansoftwares.ohanrecorder" android:targetClass="com.ohansoftwares.ohanrecorder.MainActivity" />
+            android:targetPackage="com.ohansoftwares.ohanrecorder" android:targetClass="com.ohansoftwares.ohanrecorder.HomeActivity" />
     </shortcut>
 </shortcuts>

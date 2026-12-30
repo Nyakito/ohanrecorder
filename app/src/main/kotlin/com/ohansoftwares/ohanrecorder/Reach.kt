@@ -21,7 +21,7 @@ import android.widget.RemoteViews
 object Reach {
     const val RECORD = "com.ohansoftwares.ohanrecorder.RECORD"
 
-    fun recordIntent(c: Context) = Intent(c, MainActivity::class.java).setAction(RECORD).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun recordIntent(c: Context) = Intent(c, HomeActivity::class.java).setAction(RECORD).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     private fun stopIntent(c: Context) = PendingIntent.getService(c, 21, Intent(c, RecorderService::class.java).setAction(RecorderService.STOP), PendingIntent.FLAG_IMMUTABLE)
 
     /** Tells the tile and the widget that recording started, paused or stopped. */

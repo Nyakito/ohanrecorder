@@ -219,7 +219,7 @@ class RecorderService : Service() {
             )
         }
         fun action(a: String, code: Int) = PendingIntent.getService(this, code, Intent(this, RecorderService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE)
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val recording = Live.status != Status.PAUSED
         val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.note_icon)

@@ -9,6 +9,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -132,7 +134,9 @@ fun RecorderScreen(takes: List<Take>, player: Player, act: Actions) {
                 Pill("Delete", Modifier.weight(1f), danger = true) { deleting?.let(act.delete); player.close(); deleting = null; open = null }
             }
         }
-        Panel(setup, onClose = { setup = false }, title = "Recording") { SetupPanel(act) }
+        AnimatedVisibility(setup, enter = slideInHorizontally { it / 3 } + fadeIn(), exit = slideOutHorizontally { it / 3 } + fadeOut()) {
+            SettingsScreen(act) { setup = false }
+        }
 
         AnimatedVisibility(Live.note != null, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp), enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.clip(CircleShape).background(Raised).padding(horizontal = 18.dp, vertical = 10.dp)) { Say(Live.note ?: "", size = 14.sp, weight = 500) }
@@ -186,34 +190,13 @@ private fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SetupPanel(act: Actions) {
-    var q by remember { mutableStateOf(act.quality()) }
-    var clean by remember { mutableStateOf(act.clean()) }
-    Caption("Quality", Modifier.padding(start = 6.dp, bottom = 4.dp))
-    Quality.entries.forEach { option ->
-        Item(option.label, option.detail, onClick = { q = option; act.setQuality(option) }) {
-            if (option == q) Icon(Icons.CHECK, size = 20.dp) else Spacer(Modifier.size(20.dp))
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-    Rule()
-    Spacer(Modifier.height(8.dp))
-    Item("Clean up voice", "Less background noise and steadier loudness, using the phone's voice processing. Best for talks, not music.") {
-        Spacer(Modifier.width(12.dp))
-        Toggle(clean) { clean = it; act.setClean(it) }
-    }
-    Spacer(Modifier.height(8.dp))
-    Say("Applies to the next recording.", Modifier.padding(horizontal = 6.dp), size = 13.sp, color = Faint)
-}
-
-@Composable
 private fun Library(takes: List<Take>, onOpen: (Take) -> Unit, onRecord: () -> Unit, onSetup: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().height(72.dp).padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 DotText("Recorder", Modifier.weight(1f), size = 30.sp)
                 if (takes.isNotEmpty()) { Say("${takes.size}", color = Faint, size = 14.sp); Spacer(Modifier.width(12.dp)) }
-                RoundButton(Icons.SETTINGS, "Recording settings", size = 44.dp, onClick = onSetup)
+                RoundButton(Icons.SETTINGS, "Settings", size = 44.dp, onClick = onSetup)
             }
             Live.problem?.let { Say(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Red, size = 14.sp) }
             var query by rememberSaveable { mutableStateOf("") }
